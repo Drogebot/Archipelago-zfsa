@@ -16,7 +16,7 @@
 
 4. Download the APWorld from the [releases](https://github.com/Drogebot/archipelago-zfsa/releases/latest) page and place it in your `custom_worlds` folder located in your Archipelago install directory.
 
-5. (Optional) It is recomended to use Universal Tracker (UT) as it can be difficult to figure out what checks are available.
+5. (Optional) It is recomended to use [the PopTracker pack](https://github.com/Drogebot/zfsa-poptracker/releases/latest) or [Universal Tracker (UT)](https://github.com/FarisTheAncient/Archipelago/releases/latest) as it can be difficult to figure out what checks are available.
 
 ## Create a Config (.yaml) File
 
@@ -41,7 +41,7 @@ every game in your `custom_worlds` folder. You can manually edit the config file
 4. Click upload file and pass it the .zip created in your output folder
 5. Click the "Create New Room" link.
 6. Run FSAAPPatcher and enter your full file-path to your iso, e.g. `C:\Users\Drogebot\...\Games\Legend of Zelda, The - Four Swords Adventures (USA).iso`.
-7. Open Dolphin and from Dolphin, open the generated randomized ISO of Four Swords Adventures (Usually located in the same directory as the patch file).
+7. Open Dolphin and from Dolphin, open the generated randomized ISO of Four Swords Adventures (Usually located in the same directory as the original iso).
    - Ensure that "Enable CPU Overclock" and "Emulated Memory Size Override" are both off in your Dolphin settings
 8. In your Archipelago Launcher run "Zelda Four Swords Adventures Client"
 8. In the server page, there will be a port number. Copy this port number into the top of your ZFSAClient. 
@@ -61,7 +61,7 @@ the host will provide you with a link to the room or the address and port necess
 
 ### Play the game
 
-**Before you start:** It is important that you start from a blank save file on Quest Log 1. Pease backup your save or delete it from Memory Card A `01-G4SE-gc4sword.gci`.
-You must play in Single-Player mode and use a GameCube controller.
-It is also recomended to disable savestates to prevent you from accidentally sending checks.
-Remember to be in the File Select screen **BEFORE** connecting in case of starting any new playthroughs as it might send unwanted checks if you connect while in a different save file
+**Before you start:** It is important that you start from a blank save file.
+You must play in Single-Player or Multi-Player mode depending on your chosen option. For Single-Player mode, it is recommended to use the GameCube controller.
+It is also recommended to disable savestates to prevent you from accidentally sending checks.
+Remember to be in the File Select screen **BEFORE** connecting in case of starting any new playthroughs as it might send unwanted checks if you connect while in a different save file.

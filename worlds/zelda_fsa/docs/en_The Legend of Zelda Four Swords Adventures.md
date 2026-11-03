@@ -5,19 +5,21 @@
 - Intro cutscene is skipped
 - You start with stage 1 of each level unlocked
 - Unlock more stages with Ticket items 
-	- To unlock 7-2 and 7-3 you need both the ticket, all 4 Royal Jewels and 6 maidens
-	- To unlock 8-2 and 8-3, you need both the ticket, all 4 Royal Jewels and all 7 maidens)
+	- To unlock 7-2 and 7-3: you need both the ticket, all 4 Royal Jewels and 6 maidens
+	- To unlock 8-2 and 8-3: you need both the ticket, all 4 Royal Jewels and all 7 maidens
 - Every chest will visually contain 1 gem
 - The game remembers what chests were opened and what item pedestals were emptied
 - Keys and Moon Pearls are deleted (and NPC's giving those)
 	- Received Keys/Moon Pearls will open their doors/Moon Gates
-- You can carry all Key Items at once. Use D-pad L/R (disabled it's normal function)
+- You can carry all Key Items at once.
+	- For GC controller: Use D-pad L/R (disabled it's normal function)
+	- For GBA controller: Open the Formation Menu (Press L) and use R to cycle.
 - You will get notifications in-game for every/most items you receive
 
 ## Checks
 
-- All Chests (excl. Big Chest) (401)
-- All Item Pedestals (if enabled) (301)
+- All Chests (excl. Big Chest) (401 / 406)
+- All Item Pedestals (if enabled) (301 / 317)
 - Royal Jewels & Dark Mirror (5)
 - Beating a Stage (23)
 

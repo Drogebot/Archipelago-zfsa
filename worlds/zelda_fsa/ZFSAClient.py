@@ -13,7 +13,7 @@ from .options import ZfsaOptions
 from .bit_helper import change_endian, bit_flagger, extract_bits
 import dolphin_memory_engine as dme
 from . import addresses, WORLD_VERSION
-from .static_logic import ALL_REGIONS, DoorType
+from .static_logic import ALL_REGIONS, DoorType, LocationFlag, PlayerMode
 from .items import ALL_ITEMS_TABLE
 
 ModuleUpdate.update()
@@ -98,6 +98,7 @@ class ZfsaContext(CommonContext):
     lives_given = 0
     lives_switch = False
 
+    multi_player = False
     ticket_mode = False
     shuffle_stages = False
     has_blue_bracelet = False
@@ -180,6 +181,9 @@ class ZfsaContext(CommonContext):
             temp = slot_data.get("starting_health")
             if temp:
                 self.current_health = temp
+            temp = slot_data.get("multi_player")
+            if temp:
+                self.multi_player = temp
             temp = slot_data.get("death_link")
             if temp:
                 asyncio.create_task(self.update_death_link(True))
@@ -556,9 +560,11 @@ def activate_maiden(amt, ctx):
 
 
 def activate_door(id, amt, ctx):
-    for i in range(0, min(amt, len(DOORMAP_BY_ITEMID[id]))):
+    for i in range(0, len(DOORMAP_BY_ITEMID[id])):
         door = DOORMAP_BY_ITEMID[id][i]
+        if door.item_number > amt: continue
         if door.opened: continue
+        if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi): continue
         door.opened = True
         ctx.reset_doors = True
         show_message(f"Received {door.key_name}", ctx)
@@ -596,9 +602,10 @@ def activate_heart(amt, ctx):
 
 
 def activate_fairy(amt, ctx):
-    if not ctx.fairy_storage_loaded: return
+    if not ctx.fairy_storage_applied: return
     if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
         if ctx.received_fairies >= amt: return
+        
         new_fairies = amt - ctx.received_fairies
         ctx.received_fairies = amt
         ctx.remaining_fairies += new_fairies
@@ -606,17 +613,23 @@ def activate_fairy(amt, ctx):
         show_message(f"Received Force Fairy", ctx)
         
         fairies = (dme.read_word(addresses.ZFSA_LEVEL_FAIRIES) + new_fairies) & 0b111111
-        dme.write_word(addresses.ZFSA_LEVEL_FAIRIES, fairies)
-        dme.write_byte(addresses.ZFSA_SAVE_FAIRIES, fairies)
+        game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
+        save_adr = addresses.ZFSA_SAVES + dme.read_word(addresses.ZFSA_SELECTED_QUESTLOG)*addresses.ZFSA_SAVE_SIZE
+        if game_state == 7 or game_state == 9:
+            dme.write_word(addresses.ZFSA_LEVEL_FAIRIES, fairies)
+        dme.write_byte(save_adr + addresses.ZFSA_SAVE_FAIRIES_OFFSET, fairies)
 
 
 def set_fairy_amount(fairies, ctx):
     if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
         game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
         if game_state < 6: return False
+        
         fairies = fairies & 0b111111
-        dme.write_word(addresses.ZFSA_LEVEL_FAIRIES, fairies)
-        dme.write_byte(addresses.ZFSA_SAVE_FAIRIES, fairies)
+        save_adr = addresses.ZFSA_SAVES + dme.read_word(addresses.ZFSA_SELECTED_QUESTLOG)*addresses.ZFSA_SAVE_SIZE
+        if game_state == 7 or game_state == 9:
+            dme.write_word(addresses.ZFSA_LEVEL_FAIRIES, fairies)
+        dme.write_byte(save_adr + addresses.ZFSA_SAVE_FAIRIES_OFFSET, fairies)
         return True
     return False
 
@@ -642,8 +655,8 @@ def activate_fire_trap(amt, ctx):
             link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET)
             if link_adr > 0:
                 dme.write_word(link_adr + addresses.ZFSA_LINK_FIRE_TIMER_OFFSET, 0)
-                dme.write_word(link_adr + addresses.ZFSA_LINK_FIRE_OFFSET2, 80)
-                dme.write_word(link_adr + addresses.ZFSA_LINK_FIRE_OFFSET1, 80)
+                dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET2, 80)
+                dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1, 80)
 
 
 def show_message(message, ctx):
@@ -670,8 +683,9 @@ async def send_map_id(map_id, screen_id, layer_id, ctx):
 @dataclass
 class LocationInfo:
     location_id: int
-    flagId: "LocationFlag"
+    flagId: LocationFlag
     type: DoorType
+    playerMode: PlayerMode = PlayerMode.any
     checked: bool = False
 
 
@@ -682,10 +696,12 @@ class DoorInfo:
     item_number: int
     stageId: int
     type: DoorType
-    flagId: "LocationFlag"
+    flagId: LocationFlag
+    playerMode: PlayerMode = PlayerMode.any
     opened: bool = False
 
 
+STAGENAMES: dict[int, str] = {}
 STAGEMAP: dict[int, LocationInfo] = {}
 LOCMAP_BY_LOCATIONID: dict[int, LocationInfo] = {}
 LOCMAP: dict[int, list[LocationInfo]] = {}
@@ -694,14 +710,15 @@ DOORMAP: dict[int, list[DoorInfo]] = {}
 def create_location_memory_map():
     for region_name in ALL_REGIONS:
         region = ALL_REGIONS[region_name]
+        STAGENAMES[region.stageId] = region.name
         STAGEMAP[region.stageId] = LocationInfo(region.id, None, DoorType.unknown)
         LOCMAP[region.stageId] = []
         for chest in region.chests:
-            loc = LocationInfo(chest.id, chest.flagId, DoorType.big_chest)
+            loc = LocationInfo(chest.id, chest.flagId, DoorType.big_chest, chest.requirements.player_mode)
             LOCMAP_BY_LOCATIONID[chest.id] = loc
             LOCMAP[region.stageId].append(loc)
         for pedestal in region.pedestals:
-            loc = LocationInfo(pedestal.id, pedestal.flagId, DoorType.pedestal)
+            loc = LocationInfo(pedestal.id, pedestal.flagId, DoorType.pedestal, pedestal.requirements.player_mode)
             LOCMAP_BY_LOCATIONID[pedestal.id] = loc
             LOCMAP[region.stageId].append(loc)
         if region.jewel is not None:
@@ -711,86 +728,93 @@ def create_location_memory_map():
         DOORMAP[region.stageId] = []
         for door in region.doors:
             (item_id, _) = ALL_ITEMS_TABLE[door.key]
-            door = DoorInfo(door.key, item_id, door.number, region.stageId, door.type, door.flagId)
+            door = DoorInfo(door.key, item_id, door.number, region.stageId, door.type, door.flagId, door.player_mode)
             if not item_id in DOORMAP_BY_ITEMID: DOORMAP_BY_ITEMID[item_id] = []
             DOORMAP_BY_ITEMID[item_id].append(door)
             DOORMAP[region.stageId].append(door)
 
 
 async def handle_stage_select(ctx):
-    was_in_menu = False
+    was_in_stage_select = False
     while not ctx.exit_event.is_set():
         if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
-            game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
-            menu_adr = dme.read_word(addresses.ZFSA_MENU_PTR)
-            
-            #skip intro
-            if game_state == 4:
-                dme.write_byte(addresses.ZFSA_SAVE_INTRO_SKIP, 3)
-            
-            #stages beaten
-            if game_state >= 4:
-                stage_flags = dme.read_word(addresses.ZFSA_SAVE_STAGES)
-                for i in range(0, 32):
-                    levelId = (i >> 2)+1
-                    stageId = i & 0b11
-                    if stageId == 2 and levelId != 8 or stageId == 1 and levelId == 8: continue
-                    stageId = levelId*10 + stageId
-                    beaten = (stage_flags & (1 << i)) > 0
-                    loc = STAGEMAP[stageId]
-                    if beaten and not loc.checked:
-                        if stageId == 83: send_victory(ctx)
-                        loc.checked = True
-                        ctx.locations_checked.add(loc.location_id)
-                        if not ctx.ticket_mode:
-                            ticket_id = (i >> 2)*2 + (1 if (i & 0b11) > 0 else 0)
-                            TICKETS[ticket_id].active = True
-                    elif not beaten and loc.checked:
-                        stage_flags |= 1 << i
-                        dme.write_word(addresses.ZFSA_SAVE_STAGES, stage_flags)
-                        if not ctx.ticket_mode:
-                            ticket_id = (i >> 2)*2 + (1 if (i & 0b11) > 0 else 0)
-                            TICKETS[ticket_id].active = True
-            
-            #fairy sync
-            if game_state < 6:
-                ctx.fairy_storage_applied = False
-            else:
-                save_fairies = dme.read_byte(addresses.ZFSA_SAVE_FAIRIES)
-                level_fairies = dme.read_word(addresses.ZFSA_LEVEL_FAIRIES)
-                if level_fairies != save_fairies:
-                    dme.write_byte(addresses.ZFSA_SAVE_FAIRIES, level_fairies)
-                    ctx.remaining_fairies = level_fairies
-                    ctx.save_fairies = True
-            
-            if game_state != 6 or menu_adr == 0:
-                was_in_menu = False
-            else:
+            try:
+                game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
+                menu_adr = dme.read_word(addresses.ZFSA_MENU_PTR)
+                save_adr = addresses.ZFSA_SAVES + dme.read_word(addresses.ZFSA_SELECTED_QUESTLOG)*addresses.ZFSA_SAVE_SIZE
+                
+                #skip intro
+                if game_state == 4:
+                    dme.write_byte(save_adr + addresses.ZFSA_SAVE_INTRO_SKIP_OFFSET, 3)
+                    dme.write_word(save_adr + addresses.ZFSA_SAVE_STAGES_OFFSET, 0x24444444)
+                
+                #stages beaten
+                if game_state >= 6:
+                    stage_flags = dme.read_word(save_adr + addresses.ZFSA_SAVE_STAGES_OFFSET)
+                    for i in range(0, 32):
+                        levelId = (i >> 2)+1
+                        stageId = i & 0b11
+                        if stageId == 2 and levelId != 8 or stageId == 1 and levelId == 8: continue
+                        stageId = levelId*10 + stageId
+                        beaten = (stage_flags & (1 << i)) > 0
+                        loc = STAGEMAP[stageId]
+                        if beaten and not loc.checked:
+                            if stageId == 83: send_victory(ctx)
+                            loc.checked = True
+                            ctx.locations_checked.add(loc.location_id)
+                            if not ctx.ticket_mode:
+                                ticket_id = (i >> 2)*2 + (1 if (i & 0b11) > 0 else 0)
+                                TICKETS[ticket_id].active = True
+                        elif not beaten and loc.checked:
+                            stage_flags |= 1 << i
+                            dme.write_word(save_adr + addresses.ZFSA_SAVE_STAGES_OFFSET, stage_flags)
+                            if not ctx.ticket_mode:
+                                ticket_id = (i >> 2)*2 + (1 if (i & 0b11) > 0 else 0)
+                                TICKETS[ticket_id].active = True
+                
+                #fairy sync
+                if game_state < 4:
+                    ctx.fairy_storage_applied = False
+                elif game_state == 7 or game_state == 9:
+                    save_fairies = dme.read_byte(save_adr + addresses.ZFSA_SAVE_FAIRIES_OFFSET)
+                    level_fairies = dme.read_word(addresses.ZFSA_LEVEL_FAIRIES)
+                    if level_fairies != save_fairies:
+                        dme.write_byte(save_adr + addresses.ZFSA_SAVE_FAIRIES_OFFSET, level_fairies)
+                        ctx.remaining_fairies = level_fairies
+                        ctx.save_fairies = True
+                
                 #stage select
-                #dme.write_word(menu_adr + addresses.ZFSA_MENU_MAX_WORLDID_OFFSET, 7 if ctx.jewels == 0b1111 else 6)
-                stage_select_flags = 0b0001_0001_0001_0001_0001_0001_0001_0001
-                for ticket in TICKETS:
-                    if not ticket.active:
-                        continue
-                    if ticket.bit_position >= 24 and ctx.jewels != 0b1111 and ctx.maidens != 0b111111:
-                        continue
-                    if ticket.bit_position >= 28 and ctx.maidens != 0b1111111:
-                        continue
-                    stage_select_flags |= 1 << ticket.bit_position
-                dme.write_word(menu_adr + addresses.ZFSA_MENU_STAGE_SELECT_FLAGS_OFFSET, stage_select_flags)
-                mapstate = dme.read_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET)
-                if not was_in_menu:
-                    dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 19)
-                if mapstate == 21:
-                    dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 15)
-                was_in_menu = True
+                if game_state != 6 or menu_adr == 0:
+                    was_in_stage_select = False
+                else:
+                    mapstate = dme.read_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET)
+                    if not was_in_stage_select:
+                        dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 19)
+                    if mapstate == 21:
+                        dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 15)
+                    was_in_stage_select = True
+                    #dme.write_word(menu_adr + addresses.ZFSA_MENU_MAX_WORLDID_OFFSET, 7 if ctx.jewels == 0b1111 else 6)
+                    stage_select_flags = 0b0001_0001_0001_0001_0001_0001_0001_0001
+                    for ticket in TICKETS:
+                        if not ticket.active:
+                            continue
+                        if ticket.bit_position >= 24 and ctx.jewels != 0b1111 and ctx.maidens != 0b111111:
+                            continue
+                        if ticket.bit_position >= 28 and ctx.maidens != 0b1111111:
+                            continue
+                        stage_select_flags |= 1 << ticket.bit_position
+                    dme.write_word(menu_adr + addresses.ZFSA_MENU_STAGE_SELECT_FLAGS_OFFSET, stage_select_flags)
+                    
+            except Exception:
+                import traceback
+                logger.info(traceback.format_exc())
             
         await asyncio.sleep(0.1)
 
 
 async def handle_stage(ctx):
     prev_level = 0
-    prev_screen = -1
+    prev_screen = 0
     while not ctx.exit_event.is_set():
         if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
             try:
@@ -798,7 +822,7 @@ async def handle_stage(ctx):
                 stage_ptr_ptr_adr = dme.read_word(addresses.ZFSA_STAGE_PTR_PTR)
                 if game_state < 7 or stage_ptr_ptr_adr == 0:
                     prev_level = 0
-                    prev_screen = -1
+                    prev_screen = 0
                     await send_map_id(0, 0, 0, ctx)
                 elif game_state == 7:
                     stage_ptr_adr = dme.read_word(stage_ptr_ptr_adr + addresses.ZFSA_STAGE_PTR_OFFSET)
@@ -819,6 +843,9 @@ async def handle_stage(ctx):
                             #locations
                             if cur_level <= 83:
                                 for loc in LOCMAP[cur_level]:
+                                    if loc.playerMode != PlayerMode.any and loc.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi):
+                                        continue
+                                        
                                     if loc.type == DoorType.big_chest:
                                         chest = loc
                                         offset = chest.flagId.roomy*10*8*8 + chest.flagId.roomx*8*8 + chest.flagId.layer*8 + 4 - 4*(chest.flagId.index >> 5)
@@ -852,6 +879,8 @@ async def handle_stage(ctx):
                                 if ctx.reset_doors or prev_level != cur_level or prev_screen != cur_screen:
                                     ctx.reset_doors = False
                                     for door in DOORMAP[cur_level]:
+                                        if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi):
+                                            continue
                                         if not door.opened: continue
                                         if door.type == DoorType.door:
                                             offset = door.flagId.roomy*10*8*8 + door.flagId.roomx*8*8 + door.flagId.layer*8 + 4 - 4*(door.flagId.index >> 5)
@@ -886,6 +915,7 @@ async def handle_stage(ctx):
                                 dme.write_bytes(addresses.ZFSA_FREE_MEMORY_ADDR, message.encode() + b'\0')
                                 #TODO: set box top or bottom depending on link screen height
                                 dme.write_bytes(message_box_adr + addresses.ZFSA_MESSAGE_BOX_STATE_OFFSET, b"\1\1")
+                                
             except Exception:
                 import traceback
                 logger.info(traceback.format_exc())
@@ -896,78 +926,132 @@ async def handle_stage(ctx):
 async def handle_link(ctx):
     prev_game_state = 0
     controller_input_prev = 0
+    gba_input_prev = [0,0,0,0]
     while not ctx.exit_event.is_set():
         if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
             try:
                 game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
                 link_arr_adr = dme.read_word(addresses.ZFSA_LINK_ARR_PTR)
                 if game_state == 7 and link_arr_adr > 0:
-                    link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET)
-                    if link_adr > 0:
-                        #link state legal
-                        if prev_game_state < 7 and prev_game_state != 0:
-                            dme.write_word(link_adr + addresses.ZFSA_LINK_GEMS_OFFSET, ctx.gemtotal)
-                        dme.write_byte(link_adr + addresses.ZFSA_LINK_POWER_BRACELET_OFFSET, 1 if (ctx.has_power_bracelet and not (ctx.current_level == 53 and ctx.current_screen == 43)) else 0)
-                        dme.write_byte(link_adr + addresses.ZFSA_LINK_BLUE_BRACELET_OFFSET, 1 if ctx.has_blue_bracelet else 0)
-                        dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTHMAX_OFFSET, ctx.current_health)
-                        health = dme.read_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET)
-                        if health > ctx.current_health:
-                            dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET, ctx.current_health)
-                        
-                        #poptracker
-                        cur_layer = dme.read_word(link_adr + addresses.ZFSA_LINK_LAYER_OFFSET) & 0b111
-                        await send_map_id(ctx.current_level, ctx.current_screen, cur_layer, ctx)
-                        
-                        #deathlink
-                        if health <= 0:
-                            if not ctx.deathlink_sent_this_death:
-                                ctx.deathlink_sent_this_death = True
-                                if ctx.deathlink_enabled and not ctx.deathlink_killed_player:
-                                    await ctx.send_death("Died in Four Swords Adventures")
-                        else:
-                            ctx.deathlink_sent_this_death = False
-                            ctx.deathlink_killed_player = False
-                        if ctx.deathlink_pending:
-                            ctx.deathlink_pending = False
-                            ctx.deathlink_killed_player = True
-                            dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET, 0)
-                        
-                        #link item legal
-                        equiped_item = dme.read_word(link_adr + addresses.ZFSA_LINK_ITEM_OFFSET)
-                        equiped_item_lvl = dme.read_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET)
-                        if equiped_item < len(KEYITEMS):
+                    # TODO: check how many links we actually play with
+                    # TODO: Take DeathLink out of this loop
+                    has_link_follows = [False,False,False,False]
+                    numLinks = 4
+                    gems_per_player = ctx.gemtotal/numLinks
+                    gems_remaining = ctx.gemtotal%numLinks
+                    
+                    for linkId in range(3, -1, -1):
+                        link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET + linkId*4)
+                        if link_adr > 0:
+                            followingId = dme.read_word(link_adr + addresses.ZFSA_LINK_FOLLOWID_OFFSET)
+                            if followingId != 0xFFFFFFFF:
+                                has_link_follows[followingId] = True
+                                numLinks -= 1
+                                gems_per_player = ctx.gemtotal/numLinks
+                                gems_remaining = ctx.gemtotal%numLinks
+                                continue
+                            
+                            #link state legal
+                            if prev_game_state < 7 and prev_game_state != 0:
+                                dme.write_word(link_adr + addresses.ZFSA_LINK_GEMS_OFFSET, math.ceil(gems_per_player) if linkId < gems_remaining else math.floor(gems_per_player))
+                            dme.write_byte(link_adr + addresses.ZFSA_LINK_POWER_BRACELET_OFFSET, 1 if (ctx.has_power_bracelet and not (ctx.current_level == 53 and ctx.current_screen == 43)) else 0)
+                            dme.write_byte(link_adr + addresses.ZFSA_LINK_BLUE_BRACELET_OFFSET, 1 if ctx.has_blue_bracelet else 0)
+                            dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTHMAX_OFFSET, ctx.current_health)
+                            health = dme.read_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET)
+                            if health > ctx.current_health:
+                                dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET, ctx.current_health)
+                            
+                            #poptracker
+                            if linkId == 0:
+                                cur_layer = dme.read_word(link_adr + addresses.ZFSA_LINK_LAYER_OFFSET) & 0b111
+                                await send_map_id(ctx.current_level, ctx.current_screen, cur_layer, ctx)
+                            
+                            #deathlink
+                            if ctx.deathlink_enabled:
+                                if health <= 0:
+                                    if not ctx.deathlink_sent_this_death:
+                                        ctx.deathlink_sent_this_death = True
+                                        if not ctx.deathlink_killed_player:
+                                            if numLinks == 1:
+                                                await ctx.send_death(f"Died in {STAGENAMES[ctx.current_level]}")
+                                            else:
+                                                await ctx.send_death(f"Player {(linkId+1)} died in {STAGENAMES[ctx.current_level]}")
+                                            for otherLinkId in range(numLinks):
+                                                otherLink_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET + otherLinkId*4)
+                                                if otherLink_adr > 0:
+                                                    dme.write_word(otherLink_adr + addresses.ZFSA_LINK_HEALTH_OFFSET, 0)
+                                elif linkId == 0:
+                                    ctx.deathlink_sent_this_death = False
+                                    ctx.deathlink_killed_player = False
+                            
+                            #link item legal
+                            gameUI = dme.read_word(addresses.ZFSA_MESSAGE_BOX_PTR)
+                            itemUI = dme.read_word(gameUI + addresses.ZFSA_UI_ITEM_OFFSET) if gameUI > 0 else 0
+                            equiped_item = dme.read_word(link_adr + addresses.ZFSA_LINK_ITEM_OFFSET)
+                            equiped_item_lvl = dme.read_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET)
+                            
                             if not KEYITEMS[equiped_item].active:
-                                while not KEYITEMS[equiped_item].active:
-                                    equiped_item += 1
-                                    if equiped_item >= len(KEYITEMS):
-                                        equiped_item = 0
+                                equiped_item = 0
                                 dme.write_word(link_adr + addresses.ZFSA_LINK_ITEM_OFFSET, equiped_item)
-                            if equiped_item_lvl != KEYITEMS[equiped_item].item_lvl:
+                            if equiped_item_lvl > KEYITEMS[equiped_item].item_lvl:
                                 dme.write_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET, KEYITEMS[equiped_item].item_lvl)
+                                if itemUI > 0: dme.write_word(itemUI + addresses.ZFSA_UI_ITEM_ID_OFFSET, 0xFFFFFFFE)
                             
                             #item carousell
-                            equip_item = equiped_item
-                            controller_input = dme.read_word(addresses.ZFSA_CONTROLLER_INPUT)
-                            isDpadLPressed = (controller_input & addresses.ZFSA_CONTROLLER_DL_MASK) > 0
-                            wasDpadLPressed = (controller_input_prev & addresses.ZFSA_CONTROLLER_DL_MASK) > 0
-                            if isDpadLPressed and not wasDpadLPressed: equip_item -= 1
-                            isDpadRPressed = (controller_input & addresses.ZFSA_CONTROLLER_DR_MASK) > 0
-                            wasDpadRPressed = (controller_input_prev & addresses.ZFSA_CONTROLLER_DR_MASK) > 0
-                            if isDpadRPressed and not wasDpadRPressed: equip_item += 1
-                            if equip_item != equiped_item:
-                                cycledir = 1 if isDpadRPressed else -1
-                                if equip_item >= len(KEYITEMS): equip_item = 0
-                                if equip_item < 0: equip_item = len(KEYITEMS)-1
-                                while not KEYITEMS[equip_item].active:
-                                    equip_item += cycledir
-                                    if equip_item >= len(KEYITEMS): equip_item = 0
-                                    if equip_item < 0: equip_item = len(KEYITEMS)-1
-                                item = KEYITEMS[equip_item]
+                            cycledir = 0
+                            if linkId == 0:                                
+                                controller_input = dme.read_word(addresses.ZFSA_CONTROLLER_INPUT)
+                                isDpadLPressed = (controller_input & addresses.ZFSA_CONTROLLER_DL_MASK) > 0
+                                wasDpadLPressed = (controller_input_prev & addresses.ZFSA_CONTROLLER_DL_MASK) > 0
+                                if isDpadLPressed and not wasDpadLPressed:
+                                    cycledir -= 1
+                                isDpadRPressed = (controller_input & addresses.ZFSA_CONTROLLER_DR_MASK) > 0
+                                wasDpadRPressed = (controller_input_prev & addresses.ZFSA_CONTROLLER_DR_MASK) > 0
+                                if isDpadRPressed and not wasDpadRPressed:
+                                    cycledir += 1
+                                isDpadDPressed = (controller_input & addresses.ZFSA_CONTROLLER_DD_MASK) > 0
+                                if isDpadDPressed:
+                                    dme.write_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET, min(KEYITEMS[equiped_item].item_lvl, 1))
+                                    if itemUI > 0: dme.write_word(itemUI + addresses.ZFSA_UI_ITEM_ID_OFFSET, 0xFFFFFFFE)
+                                isDpadUPressed = (controller_input & addresses.ZFSA_CONTROLLER_DU_MASK) > 0
+                                if isDpadUPressed:
+                                    dme.write_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET, KEYITEMS[equiped_item].item_lvl)
+                                    if itemUI > 0: dme.write_word(itemUI + addresses.ZFSA_UI_ITEM_ID_OFFSET, 0xFFFFFFFE)
+                                controller_input_prev = controller_input
+                            
+                            gba_input = dme.read_word(addresses.ZFSA_GBA_INPUT + linkId*0xE0)
+                            isFormationMenuOpen = dme.read_byte(link_adr + addresses.ZFSA_LINK_FORMATION_MENU_OFFSET) > 0
+                            isLPressed = (gba_input & addresses.ZFSA_GBA_L_MASK) > 0
+                            if isFormationMenuOpen or not has_link_follows[linkId] and isLPressed:
+                                isRPressed = (gba_input & addresses.ZFSA_GBA_R_MASK) > 0
+                                wasRPressed = (gba_input_prev[linkId] & addresses.ZFSA_GBA_R_MASK) > 0
+                                if isRPressed and not wasRPressed:
+                                    cycledir += 1
+                            gba_input_prev[linkId] = gba_input
+                                
+                            if cycledir != 0:
+                                equiped_item += cycledir
+                                if equiped_item >= len(KEYITEMS): equiped_item = 0
+                                if equiped_item < 0: equiped_item = len(KEYITEMS)-1
+                                while not KEYITEMS[equiped_item].active:
+                                    equiped_item += cycledir
+                                    if equiped_item >= len(KEYITEMS): equiped_item = 0
+                                    if equiped_item < 0: equiped_item = len(KEYITEMS)-1
+                                item = KEYITEMS[equiped_item]
                                 #show_message(f"Equiped {item.item_name} L{item.item_lvl}!", ctx)
-                                dme.write_word(link_adr + addresses.ZFSA_LINK_ITEM_OFFSET, equip_item)
-                                dme.write_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET, KEYITEMS[equip_item].item_lvl)
-                            controller_input_prev = controller_input
+                                dme.write_word(link_adr + addresses.ZFSA_LINK_ITEM_OFFSET, equiped_item)
+                                dme.write_word(link_adr + addresses.ZFSA_LINK_ITEMLVL_OFFSET, KEYITEMS[equiped_item].item_lvl)
+                    
+                    #deathlink
+                    if ctx.deathlink_pending:
+                        ctx.deathlink_pending = False
+                        ctx.deathlink_killed_player = True
+                        for linkId in range(numLinks):
+                            link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET + linkId*4)
+                            if link_adr > 0:
+                                dme.write_word(link_adr + addresses.ZFSA_LINK_HEALTH_OFFSET, 0)
                 prev_game_state = game_state
+                
             except Exception:
                 import traceback
                 logger.info(traceback.format_exc())

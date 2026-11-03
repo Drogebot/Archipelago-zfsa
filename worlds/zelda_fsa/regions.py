@@ -4,7 +4,7 @@ from BaseClasses import CollectionState, Region, ItemClassification
 from rule_builder.rules import And, Or, Has, CanReachRegion, True_
 from .items import ZfsaItem, TICKET_ITEMS
 from .locations import ZfsaLocation
-from .static_logic import ALL_REGIONS, ZfsaRegion, Key, Chest, Pedestal, Jewel, Requirements, ItemType
+from .static_logic import ALL_REGIONS, ZfsaRegion, Key, Chest, Pedestal, Jewel, Requirements, ItemType, PlayerMode
 
 if TYPE_CHECKING:
     from . import ZfsaWorld
@@ -125,6 +125,19 @@ def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
                 Has("Progressive Bombs"),
             ),
         ))
+
+    if requirements.special_eastern_temple_multiplayer:
+        if not world.options.multi_player:
+            rules.append(Or(
+                Has("Progressive Bow"),
+                Has("Progressive Pegasus Boots", count=2),
+            ))
+        else:
+            rules.append(Or(
+                Has("Progressive Bow"),
+                Has("Progressive Roc's Feather"),
+                Has("Progressive Pegasus Boots", count=2),
+            ))
 
     # Options are evaluated while building the rule.
     if world.options.lamp_for_dark and requirements.lamp_for_dark:
@@ -262,11 +275,15 @@ def create_region(region: ZfsaRegion, world: "ZfsaWorld"):
     #    world.set_rule(new_location, zfsa_key_rule(key, world))
     #    new_region.locations.append(new_location)
     for chest in region.chests:
+        if chest.requirements.player_mode != PlayerMode.any and chest.requirements.player_mode != (PlayerMode.single if not world.options.multi_player else PlayerMode.multi):
+            continue
         new_location = ZfsaLocation(world.player, f"{region.name} - {chest.name}", chest.id, new_region)
         world.set_rule(new_location, zfsa_chest_rule(chest, world))
         new_region.locations.append(new_location)
     if world.options.item_pedestals:
         for pedestal in region.pedestals:
+            if pedestal.requirements.player_mode != PlayerMode.any and pedestal.requirements.player_mode != (PlayerMode.single if not world.options.multi_player else PlayerMode.multi):
+                continue
             new_location = ZfsaLocation(world.player, f"{region.name} - {pedestal.name}", pedestal.id, new_region)
             world.set_rule(new_location, zfsa_pedestal_rule(pedestal, world))
             new_region.locations.append(new_location)

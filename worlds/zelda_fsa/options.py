@@ -53,6 +53,13 @@ class ItemPedestals(Toggle):
     default = False
 
 
+class MultiPlayer(Toggle):
+    """Turning this on will require you to play a Multi-Player Game, 2-4 players.
+    Some room layouts are changed for Multi-Player, therefore some locations will be added/removed."""
+    display_name = "Playing Multi-Player"
+    default = False
+
+
 @dataclass
 class ZfsaOptions(PerGameCommonOptions):
     level_access: LevelAccess
@@ -62,3 +69,4 @@ class ZfsaOptions(PerGameCommonOptions):
     lamp_for_dark: LampForDark
     minor_tricks: MinorTricks
     item_pedestals: ItemPedestals
+    multi_player: MultiPlayer

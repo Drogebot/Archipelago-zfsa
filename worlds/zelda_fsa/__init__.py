@@ -7,14 +7,15 @@ import os
 
 from BaseClasses import ItemClassification
 from worlds.AutoWorld import WebWorld, World
-from worlds.LauncherComponents import Component, components, launch_subprocess
+from worlds.LauncherComponents import Component, components, launch_subprocess, icon_paths
 from .items import ALL_ITEMS_TABLE, REGULAR_PROGRESSION_ITEMS, LEVEL_PROGRESSION_ITEMS, ALL_PROGRESSION_ITEMS, KEY_ITEMS, TICKET_ITEMS, JUNK_ITEMS, TRAP_ITEMS, ZfsaItem
 from .locations import ALL_LOCATIONS_TABLE
 from .options import ZfsaOptions
 from .regions import create_regions
 
 
-WORLD_VERSION = "0.0.10"
+WORLD_VERSION = "0.1.0"
+icon_paths["Four Swords Adventures"] = f"ap:{__name__}/assets/logo.png"
 
 
 class ZfsaWebWorld(WebWorld):
@@ -94,7 +95,8 @@ class ZfsaWorld(World):
                 "shuffle_stages": self.options.shuffle_stages.value,
                 "starting_health": self.options.starting_health.value,
                 "death_link": self.options.death_link.value,
-                "item_pedestals": self.options.item_pedestals.value}
+                "item_pedestals": self.options.item_pedestals.value,
+                "multi_player": self.options.multi_player.value}
 
 
 def launch_client():
@@ -113,7 +115,7 @@ def add_client_to_launcher() -> None:
                 c.func = launch_client
                 return
     if not found:
-        components.append(Component("Zelda Four Swords Adventures Client", "ZFSAClient", func=launch_client))
+        components.append(Component("Zelda Four Swords Adventures Client", "ZFSAClient", func=launch_client, icon="Four Swords Adventures"))
 
 
 add_client_to_launcher()
