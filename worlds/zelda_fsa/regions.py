@@ -47,7 +47,7 @@ def item_mask_rule(mask: ItemType):
     return Or(*rules)
 
 
-def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
+def zfsa_requirements_rule(region: ZfsaRegion, requirements: Requirements, world: "ZfsaWorld"):
     """Convert a ZFSA Requirements object into a rule-builder expression."""
     rules = []
 
@@ -90,8 +90,11 @@ def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
             Has("Purple Royal Jewel"),
         ))
 
-    for key in requirements.keys:
-        rules.append(Has(key.name, count=key.amount))
+    if requirements.keys > 0: rules.append(Has(f"{region.name} Key", count=requirements.keys))
+    if requirements.pearls > 0: rules.append(Has(f"{region.name} Moon Pearl", count=requirements.pearls))
+    if requirements.big_keys > 0: rules.append(Has(f"{region.name} Big Key", count=requirements.big_keys))
+    if requirements.letter: rules.append(Has(f"{region.name} Letter"))
+    if requirements.book: rules.append(Has(f"{region.name} Book"))
 
     if requirements.special_the_mountain_path:
         rules.append(Or(
@@ -103,20 +106,20 @@ def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
 
     if requirements.special_the_swamp:
         rules.append(Or(
-            Has("The Swamp Moon Gate"),
+            Has("The Swamp Moon Pearl"),
             Has("Progressive Roc's Feather", count=2),
             Has("Progressive Pegasus Boots", count=2),
         ))
 
     if requirements.special_temple_of_darkness:
         rules.append(Or(
-            Has("Temple of Darkness Progressive Key"),
+            Has("Temple of Darkness Key"),
             Has("Progressive Roc's Feather"),
         ))
 
     if requirements.special_palace_of_winds:
         rules.append(Or(
-            Has("Palace of Winds Progressive 2F North Key", count=2),
+            Has("Palace of Winds Key", count=3),
             And(
                 Or(
                     Has("Progressive Roc's Feather"),
@@ -218,6 +221,12 @@ def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
                 Has("Progressive Roc's Feather", count=2),
             ))
 
+        if requirements.pegasus_temple_of_darkness:
+            trick_rules.append(And(
+                Has("Temple of Darkness Key", count=3),
+                Has("Temple of Darkness Moon Pearl"),
+            ))
+
         if trick_rules:
             rules.append(Or(
                 And(*trick_rules),
@@ -227,20 +236,20 @@ def zfsa_requirements_rule(requirements: Requirements, world: "ZfsaWorld"):
     return And(*rules) if rules else True_()
 
 
-def zfsa_key_rule(key: Key, world: "ZfsaWorld"):
-    return zfsa_requirements_rule(key.requirements, world)
+def zfsa_key_rule(region: ZfsaRegion, key: Key, world: "ZfsaWorld"):
+    return zfsa_requirements_rule(region, key.requirements, world)
 
 
-def zfsa_chest_rule(chest: Chest, world: "ZfsaWorld"):
-    return zfsa_requirements_rule(chest.requirements, world)
+def zfsa_chest_rule(region: ZfsaRegion, chest: Chest, world: "ZfsaWorld"):
+    return zfsa_requirements_rule(region, chest.requirements, world)
 
 
-def zfsa_pedestal_rule(pedestal: Pedestal, world: "ZfsaWorld"):
-    return zfsa_requirements_rule(pedestal.requirements, world)
+def zfsa_pedestal_rule(region: ZfsaRegion, pedestal: Pedestal, world: "ZfsaWorld"):
+    return zfsa_requirements_rule(region, pedestal.requirements, world)
 
 
-def zfsa_jewel_rule(jewel: Jewel, world: "ZfsaWorld"):
-    return zfsa_requirements_rule(jewel.requirements, world)
+def zfsa_jewel_rule(region: ZfsaRegion, jewel: Jewel, world: "ZfsaWorld"):
+    return zfsa_requirements_rule(region, jewel.requirements, world)
 
 
 def zfsa_entrance_rule(region: ZfsaRegion, parent, ticket, world: "ZfsaWorld"):
@@ -263,7 +272,7 @@ def zfsa_entrance_rule(region: ZfsaRegion, parent, ticket, world: "ZfsaWorld"):
             rules.append(Has(ticket_name, count=ticket_number))
     elif parent is not None:
         rules.append(CanReachRegion(parent.name))
-        rules.append(zfsa_requirements_rule(parent.requirements, world))
+        rules.append(zfsa_requirements_rule(parent, parent.requirements, world))
 
     return And(*rules) if rules else True_()
 
@@ -272,24 +281,24 @@ def create_region(region: ZfsaRegion, world: "ZfsaWorld"):
     new_region = Region(region.name, world.player, world.multiworld)
     #for key in region.keys:
     #    new_location = ZfsaLocation(world.player, f"{region.name} - {key.name}", key.id, new_region)
-    #    world.set_rule(new_location, zfsa_key_rule(key, world))
+    #    world.set_rule(new_location, zfsa_key_rule(region, key, world))
     #    new_region.locations.append(new_location)
     for chest in region.chests:
         if chest.requirements.player_mode != PlayerMode.any and chest.requirements.player_mode != (PlayerMode.single if not world.options.multi_player else PlayerMode.multi):
             continue
         new_location = ZfsaLocation(world.player, f"{region.name} - {chest.name}", chest.id, new_region)
-        world.set_rule(new_location, zfsa_chest_rule(chest, world))
+        world.set_rule(new_location, zfsa_chest_rule(region, chest, world))
         new_region.locations.append(new_location)
     if world.options.item_pedestals:
         for pedestal in region.pedestals:
             if pedestal.requirements.player_mode != PlayerMode.any and pedestal.requirements.player_mode != (PlayerMode.single if not world.options.multi_player else PlayerMode.multi):
                 continue
             new_location = ZfsaLocation(world.player, f"{region.name} - {pedestal.name}", pedestal.id, new_region)
-            world.set_rule(new_location, zfsa_pedestal_rule(pedestal, world))
+            world.set_rule(new_location, zfsa_pedestal_rule(region, pedestal, world))
             new_region.locations.append(new_location)
     if region.jewel is not None:
         new_location = ZfsaLocation(world.player, f"{region.name} - {region.jewel.name}", region.jewel.id, new_region)
-        world.set_rule(new_location, zfsa_jewel_rule(region.jewel, world))
+        world.set_rule(new_location, zfsa_jewel_rule(region, region.jewel, world))
         new_region.locations.append(new_location)
     
     location_name = f"{region.name} - Stage Clear"
@@ -299,7 +308,7 @@ def create_region(region: ZfsaRegion, world: "ZfsaWorld"):
         location_id = None
     
     new_location = ZfsaLocation(world.player, location_name, location_id, new_region)
-    world.set_rule(new_location, zfsa_requirements_rule(region.requirements, world))
+    world.set_rule(new_location, zfsa_requirements_rule(region, region.requirements, world))
     new_region.locations.append(new_location)
     
     if region.name == "Palace of Winds":

@@ -10,7 +10,7 @@
 - Every chest will visually contain 1 gem
 - The game remembers what chests were opened and what item pedestals were emptied
 - Keys and Moon Pearls are deleted (and NPC's giving those)
-	- Received Keys/Moon Pearls will open their doors/Moon Gates
+	- Received Keys/Moon Pearls will be used by walking into a Door/Moon Gate.
 - You can carry all Key Items at once.
 	- For GC controller: Use D-pad L/R (disabled it's normal function)
 	- For GBA controller: Open the Formation Menu (Press L) and use R to cycle.
@@ -18,7 +18,7 @@
 
 ## Checks
 
-- All Chests (excl. Big Chest) (401 / 406)
+- All Chests (404 / 409)
 - All Item Pedestals (if enabled) (301 / 317)
 - Royal Jewels & Dark Mirror (5)
 - Beating a Stage (23)
@@ -33,12 +33,15 @@
 - Progressive Level x Ticket (2 per Level)
 - 4 Royal Jewels
 - 7 Maidens
-- 1 of every Key, Moon Pearl, Book, or Letter (some act as progressive if they are required in order) (66 total)
+- 1 of every Key, Moon Pearl, Big Key, Book, or Letter (69 total)
 
 ### Traps
 
 - Tingle Trap (Tingle will take away some of your Force Gems)
-- Fire Trap (Link will be set on fire)
+- Fire Trap (Link will be lit on fire)
+- Ice Trap (Link will be frozen solid)
+- Nova Bomb Trap (A Nova Bomb will spawn in the center of the TV screen)
+- Cucco Trap (A swarm of Cuccos will attack on the TV screen)
 
 ### Filler
 
@@ -55,15 +58,15 @@ This requires:
 - 2 Progressive Level 8 Ticket
 - The 4 Royal Jewels
 - The 7 Maidens
-- 4 Palace of Winds Progressive Moon Gate
-- Palace of Winds Progressive 2F North Key
+- 4 Palace of Winds Moon Pearls
+- Palace of Winds Key
 - Bow
 - Either:
 	- Roc's Feather
 	- Pegasus Boots L2
 - Either:
 	- Bombs
-	- Palace of Winds Progressive 2F North Key
+	- Palace of Winds Key
 
 ## Sphere 1 Checks
 

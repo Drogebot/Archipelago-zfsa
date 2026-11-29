@@ -7,7 +7,7 @@ ZFSA_SAVE_FAIRIES_OFFSET = 0x66
 
 ZFSA_LEVEL_FAIRIES = 0x8052A038
 
-ZFSA_GAME_STATE = 0x80958784 # 0 = game boot, 1 = title screen, 2 = game select, 3 = quest log select, 4 = player num select / multi-player settings, 5 = options, 6 = stage select, 7 = in stage, 8 = ?, 9 = paused (in stage), 10 = battle victory, 11 = ?, 12 = exit tingle tower / battle result screen
+ZFSA_GAME_STATE = 0x80958784 # 0 = game boot, 1 = title screen, 2 = game select, 3 = quest log select, 4 = player num select / multi-player settings, 5 = options, 6 = stage select, 7 = in stage, 8 = ?, 9 = paused (in stage), 10 = stage clear / battle victory, 11 = ?, 12 = exit tingle tower / battle result screen
 
 ZFSA_MENU_PTR = 0x8053ADF8
 ZFSA_MENU_MAPSTATE_OFFSET = 0x350
@@ -18,6 +18,7 @@ ZFSA_LINK_ARR_PTR = 0x8053AC90
 ZFSA_LINK_ARR_OFFSET = 0x4
 ZFSA_LINK_LAYER_OFFSET = 0x3B4
 ZFSA_LINK_FIRE_TIMER_OFFSET = 0x408
+ZFSA_LINK_FREEZE_TIMER_OFFSET = 0x46C
 ZFSA_LINK_POWER_BRACELET_OFFSET = 0xB7A
 ZFSA_LINK_BLUE_BRACELET_OFFSET = 0xB7B
 ZFSA_LINK_HEALTHMAX_OFFSET = 0xBF8
@@ -54,7 +55,15 @@ ZFSA_MESSAGE_BOX_STATE_OFFSET = 0x10A
 ZFSA_MESSAGE_BOX_ON_TOP_OFFSET = 0x10C
 ZFSA_UI_ITEM_OFFSET = 0x290
 ZFSA_UI_ITEM_ID_OFFSET = 0x178
-ZFSA_FREE_MEMORY_ADDR = 0x81700000
+
+ZFSA_FREE_MEMORY_ADDR = 0x80545000
+ZFSA_LEVEL_KEYS_OFFSET = 0x0
+ZFSA_LEVEL_PEARLS_OFFSET = 0x20
+ZFSA_LEVEL_BIG_KEYS_OFFSET = 0x40
+ZFSA_LEVEL_OTHER_KEY_OFFSET = 0x44
+ZFSA_SPAWNTRAP_OFFSET = 0x48
+ZFSA_SPAWNOBJ_OFFSET = 0x50
+ZFSA_TEXT_OFFSET = 0x100
 
 ZFSA_CONTROLLER_INPUT = 0x8052EA58
 ZFSA_CONTROLLER_DL_MASK = 0x1

@@ -64,9 +64,10 @@ class ZfsaWorld(World):
         for i in range(0, 32 - self.options.starting_health - 1):
             pool.append(self.create_item("Heart Piece"))
         
-        pool_spots_left = total_pool_size - len(pool)
-        for i in range(0, int(pool_spots_left*.1)):
-            pool.append(self.create_item(random.choice(list(TRAP_ITEMS))))
+        if self.options.traps:
+            pool_spots_left = total_pool_size - len(pool)
+            for i in range(0, int(pool_spots_left*.1)):
+                pool.append(self.create_item(random.choice(list(TRAP_ITEMS))))
 
         while len(pool) < total_pool_size:
             pool.append(self.create_item(random.choice(list(JUNK_ITEMS))))

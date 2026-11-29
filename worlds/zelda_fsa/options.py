@@ -28,10 +28,22 @@ class StartingHealth(Range):
     default = 12
 
 
+class ItemPedestals(Toggle):
+    """Turning this on will add all Item Pedestals as locations."""
+    display_name = "Inlcude Item Pedestals as locations"
+    default = False
+
+
 class DeathLink(Toggle):
     """When enabled, deaths are shared with other DeathLink players."""
     display_name = "Death Link"
     default = False
+
+
+class Traps(Toggle):
+    """When enabled, 10% of filler items will be traps."""
+    display_name = "Starting Max Health"
+    default = True
 
 
 class LampForDark(Toggle):
@@ -47,12 +59,6 @@ class MinorTricks(Toggle):
     default = False
 
 
-class ItemPedestals(Toggle):
-    """Turning this on will add all Item Pedestals as locations."""
-    display_name = "Inlcude Item Pedestals as locations"
-    default = False
-
-
 class MultiPlayer(Toggle):
     """Turning this on will require you to play a Multi-Player Game, 2-4 players.
     Some room layouts are changed for Multi-Player, therefore some locations will be added/removed."""
@@ -65,8 +71,9 @@ class ZfsaOptions(PerGameCommonOptions):
     level_access: LevelAccess
     shuffle_stages: ShuffleStages
     starting_health: StartingHealth
+    item_pedestals: ItemPedestals
     death_link: DeathLink
+    traps: Traps
     lamp_for_dark: LampForDark
     minor_tricks: MinorTricks
-    item_pedestals: ItemPedestals
     multi_player: MultiPlayer

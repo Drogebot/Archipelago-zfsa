@@ -10,11 +10,9 @@ from dataclasses import dataclass
 
 import ModuleUpdate
 from .options import ZfsaOptions
-from .bit_helper import change_endian, bit_flagger, extract_bits
 import dolphin_memory_engine as dme
 from . import addresses, WORLD_VERSION
-from .static_logic import ALL_REGIONS, DoorType, LocationFlag, PlayerMode
-from .items import ALL_ITEMS_TABLE
+from .static_logic import DoorType, LocationFlag, PlayerMode
 
 ModuleUpdate.update()
 
@@ -122,6 +120,11 @@ class ZfsaContext(CommonContext):
     known_items_loaded = False
     save_known_items = False
     known_items = {}
+    
+    opened_doors_loaded = False
+    save_opened_doors = False
+    opened_doors = set()
+    
     received_hearts = 0
     received_fairies = 0
     remaining_fairies = 0
@@ -130,6 +133,14 @@ class ZfsaContext(CommonContext):
     save_fairies = False
     received_tingle_traps = 0
     received_fire_traps = 0
+    received_traps = [0 for col in range(0x20)]
+    reset_keys = False
+    received_keys = [0 for col in range(0x20)]
+    used_keys = [0 for col in range(0x20)]
+    received_pearls = [0 for col in range(0x20)]
+    used_pearls = [0 for col in range(0x20)]
+    received_bigkeys = [0 for col in range(0x4)]
+    received_letterbooks = [0 for col in range(0x2)]
     queued_messages = []
 
     ap_keyitems_received = []
@@ -192,6 +203,7 @@ class ZfsaContext(CommonContext):
             self.set_notify(get_known_items_storage_key(self))
             self.set_notify(get_fairy_storage_key_received(self))
             self.set_notify(get_fairy_storage_key_remaining(self))
+            self.set_notify(get_opened_doors_storage_key(self))
             
             self.ap_connected = True
     
@@ -239,6 +251,22 @@ async def game_watcher(ctx: ZfsaContext):
         if ctx.save_fairies:
             ctx.save_fairies = False
             await save_fairy_count(ctx)
+            
+        opened_doors_key = get_opened_doors_storage_key(ctx)
+        if opened_doors_key in ctx.stored_data and not ctx.opened_doors_loaded:
+            ctx.opened_doors_loaded = True
+            opened_doors = ctx.stored_data[opened_doors_key]
+            logger.info(opened_doors)
+            if opened_doors != None:
+                for item in opened_doors:
+                    ctx.opened_doors.add(item)
+            logger.info(f"Loaded {len(ctx.opened_doors)} used keys from Data Storage")
+            for used_key in ctx.opened_doors:
+                activate_door(used_key, ctx)
+                use_key_from_door(used_key, ctx)
+        if ctx.save_opened_doors:
+            ctx.save_opened_doors = False
+            await save_opened_doors(ctx)
         
         #Gravi01 Begin      
         '''
@@ -286,7 +314,7 @@ async def dolphin_sync_task(ctx: ZfsaContext) -> None:
                 logger.info("Attempting to connect to Dolphin...")
                 dme.hook()
                 if dme.is_hooked():
-                    if dme.read_bytes(0x80000000, 6) != b"G4SE01":
+                    if dme.read_bytes(0x80000000, 6) != b"G4SEAP":
                         logger.info(CONNECTION_REFUSED_GAME_STATUS)
                         ctx.dolphin_status = CONNECTION_REFUSED_GAME_STATUS
                         dme.un_hook()
@@ -353,6 +381,8 @@ def get_fairy_storage_key_received(ctx: ZfsaContext):
     return f"zfsa_fairies_{ctx.team}_{ctx.slot}_received"
 def get_fairy_storage_key_remaining(ctx: ZfsaContext):
     return f"zfsa_fairies_{ctx.team}_{ctx.slot}_remaining"
+def get_opened_doors_storage_key(ctx: ZfsaContext):
+    return f"zfsa_opened_doors_{ctx.team}_{ctx.slot}"
 
 
 async def save_known_items(ctx: ZfsaContext):
@@ -400,6 +430,24 @@ async def save_fairy_count(ctx: ZfsaContext):
         ],
     }])
     #logger.info(f"Saved {ctx.remaining_fairies} fairies to Data Storage")
+
+
+async def save_opened_doors(ctx: ZfsaContext):
+    if not ctx.opened_doors_loaded: return
+    await ctx.send_msgs([{
+        "cmd": "Set",
+        "key": get_opened_doors_storage_key(ctx),
+        "default": [],
+        "want_reply": False,
+        "operations": [
+            {
+                "operation": "update",
+                "value": list(ctx.opened_doors),
+            }
+        ],
+    }])
+    logger.info(ctx.opened_doors)
+    logger.info(f"Saved used keys to Data Storage")
 
 
 def refresh_all_items(ctx: ZfsaContext):
@@ -474,8 +522,18 @@ def unpack_item(item, ctx, amt=0):
         activate_tingle_trap(amt, ctx)
     elif item == BASE_ITEM_OFFSET+49:
         activate_fire_trap(amt, ctx)
-    elif BASE_ITEM_OFFSET+52 <= item <= BASE_ITEM_OFFSET+100:
-        activate_door(item, amt, ctx)
+    elif item == BASE_ITEM_OFFSET+50:
+        activate_ice_trap(amt, ctx)
+    elif BASE_ITEM_OFFSET+51 <= item <= BASE_ITEM_OFFSET+52:
+        activate_trap(item - (BASE_ITEM_OFFSET+51), amt, ctx)
+    elif BASE_ITEM_OFFSET+53 <= item <= BASE_ITEM_OFFSET+71:
+        activate_key(item, amt, ctx)
+    elif BASE_ITEM_OFFSET+72 <= item <= BASE_ITEM_OFFSET+84:
+        activate_pearl(item, amt, ctx)
+    elif BASE_ITEM_OFFSET+85 <= item <= BASE_ITEM_OFFSET+87:
+        activate_bigkey(item, amt, ctx)
+    elif BASE_ITEM_OFFSET+88 <= item <= BASE_ITEM_OFFSET+89:
+        activate_letterbook(item, item - (BASE_ITEM_OFFSET+88), amt, ctx)
 
 
 @dataclass
@@ -512,7 +570,7 @@ def activate_ticket(id: int, amt: int, ctx):
         if id == ticket.ap_item_id and amt >= ticket.course_id and not ticket.active:
             ticket.active = True
             show_message(f"Received {ticket.item_name}", ctx)
-            return
+            continue
 
 
 def activate_item(id, amt, ctx):
@@ -547,7 +605,7 @@ def activate_heart_piece(amt, ctx):
 def activate_jewel(id, ctx):
     if ctx.jewels & (1 << id) > 0: return
     ctx.jewels |= 1 << id
-    jewels = ["Blue", "Green", "Purple", "Red"]
+    jewels = ["Blue", "Green", "Red", "Purple"]
     show_message(f"Received {jewels[id]} Royal Jewel", ctx)
 
 
@@ -559,15 +617,42 @@ def activate_maiden(amt, ctx):
         show_message(f"Received {maidens[i]}", ctx)
 
 
-def activate_door(id, amt, ctx):
-    for i in range(0, len(DOORMAP_BY_ITEMID[id])):
-        door = DOORMAP_BY_ITEMID[id][i]
-        if door.item_number > amt: continue
-        if door.opened: continue
-        if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi): continue
-        door.opened = True
-        ctx.reset_doors = True
-        show_message(f"Received {door.key_name}", ctx)
+def activate_key(id, amt, ctx):
+    stageId = STAGENAMES_REVERSE[STAGENAME_BY_KEYID[id]] - 10
+    index = ((stageId//10)<<2) + (stageId%10)
+    if ctx.received_keys[index] >= amt: return
+    newamt = amt - ctx.received_keys[index]
+    ctx.received_keys[index] = amt
+    ctx.reset_keys = True
+    show_message(f"Received {f"{newamt} " if newamt > 1 else ''}{STAGENAME_BY_KEYID[id]} Key{'s' if newamt > 1 else ''}", ctx)
+
+
+def activate_pearl(id, amt, ctx):
+    stageId = STAGENAMES_REVERSE[STAGENAME_BY_KEYID[id]] - 10
+    index = ((stageId//10)<<2) + (stageId%10)
+    if ctx.received_pearls[index] >= amt: return
+    newamt = amt - ctx.received_pearls[index]
+    ctx.received_pearls[index] = amt
+    ctx.reset_keys = True
+    show_message(f"Received {f"{newamt} " if newamt > 1 else ''}{STAGENAME_BY_KEYID[id]} Moon Pearl{'s' if newamt > 1 else ''}", ctx)
+
+
+def activate_bigkey(id, amt, ctx):
+    stageId = STAGENAMES_REVERSE[STAGENAME_BY_KEYID[id]] - 10
+    index = (stageId//10)>>1
+    if ctx.received_bigkeys[index] >= amt: return
+    newamt = amt - ctx.received_bigkeys[index]
+    ctx.received_bigkeys[index] = amt
+    ctx.reset_keys = True
+    show_message(f"Received {f"{newamt} " if newamt > 1 else ''}{STAGENAME_BY_KEYID[id]} Big Key{'s' if newamt > 1 else ''}", ctx)
+
+
+def activate_letterbook(id, index, amt, ctx):
+    if ctx.received_letterbooks[index] >= amt: return
+    newamt = amt - ctx.received_letterbooks[index]
+    ctx.received_letterbooks[index] = amt
+    ctx.reset_keys = True
+    show_message(f"Received {f"{newamt} " if newamt > 1 else ''}{STAGENAME_BY_KEYID[id]} {'Letter' if index == 0 else 'Book'}{'s' if newamt > 1 else ''}", ctx)
 
 
 def activate_gems(amt, ctx):
@@ -647,16 +732,58 @@ def activate_fire_trap(amt, ctx):
         return
     if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
         if ctx.received_fire_traps >= amt: return
-        ctx.received_fire_traps = amt
-        show_message(f"Received Fire Trap", ctx)
         
+        transitionIds = [27,28,29,30,31,34,35,36,37,38,39,40,41,56,76]
         link_arr_adr = dme.read_word(addresses.ZFSA_LINK_ARR_PTR)
         if link_arr_adr > 0:
-            link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET)
-            if link_adr > 0:
-                dme.write_word(link_adr + addresses.ZFSA_LINK_FIRE_TIMER_OFFSET, 0)
-                dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET2, 80)
-                dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1, 80)
+            for i in range(4):
+                link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET + (i*4))
+                if link_adr > 0:
+                    if dme.read_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1) in transitionIds: break
+                    
+                    if i == 0:
+                        ctx.received_fire_traps = amt
+                        show_message(f"Received Fire Trap", ctx)
+                    
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_FIRE_TIMER_OFFSET, 0)
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET2, 80)
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1, 80)
+
+
+def activate_ice_trap(amt, ctx):
+    if ctx.is_first_item_sync:
+        ctx.received_ice_traps = amt
+        return
+    if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
+        if ctx.received_ice_traps >= amt: return
+        
+        transitionIds = [27,28,29,30,31,34,35,36,37,38,39,40,41,56,76]
+        link_arr_adr = dme.read_word(addresses.ZFSA_LINK_ARR_PTR)
+        if link_arr_adr > 0:
+            for i in range(4):
+                link_adr = dme.read_word(link_arr_adr + addresses.ZFSA_LINK_ARR_OFFSET + (i*4))
+                if link_adr > 0:
+                    if dme.read_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1) in transitionIds: break
+                    
+                    if i == 0:
+                        ctx.received_ice_traps = amt
+                        show_message(f"Received Ice Trap", ctx)
+                    
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_FREEZE_TIMER_OFFSET, 300)
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET2, 81)
+                    dme.write_word(link_adr + addresses.ZFSA_LINK_ANIMATION_OFFSET1, 81)
+
+
+def activate_trap(trapId, amt, ctx):
+    if ctx.is_first_item_sync:
+        ctx.received_traps[trapId] = amt
+        return
+    if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
+        if ctx.received_traps[trapId] >= amt: return
+        ctx.received_traps[trapId] = amt
+        
+        trapval = dme.read_word(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_SPAWNTRAP_OFFSET)
+        dme.write_word(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_SPAWNTRAP_OFFSET, trapval | (1 << trapId))
 
 
 def show_message(message, ctx):
@@ -691,26 +818,32 @@ class LocationInfo:
 
 @dataclass
 class DoorInfo:
-    key_name: str
-    item_id: int
-    item_number: int
-    stageId: int
     type: DoorType
     flagId: LocationFlag
     playerMode: PlayerMode = PlayerMode.any
     opened: bool = False
 
 
+STAGENAME_BY_KEYID: dict[int, str] = {}
 STAGENAMES: dict[int, str] = {}
+STAGENAMES_REVERSE: dict[str, int] = {}
 STAGEMAP: dict[int, LocationInfo] = {}
 LOCMAP_BY_LOCATIONID: dict[int, LocationInfo] = {}
 LOCMAP: dict[int, list[LocationInfo]] = {}
-DOORMAP_BY_ITEMID: dict[int, list[DoorInfo]] = {}
 DOORMAP: dict[int, list[DoorInfo]] = {}
 def create_location_memory_map():
+    import re
+    from .items import LEVEL_PROGRESSION_ITEMS
+    from .static_logic import ALL_REGIONS
+    
+    pattern = re.compile(" (Key|Moon Pearl|Big Key|Letter|Book)")
+    for keyname, (item_id, _) in LEVEL_PROGRESSION_ITEMS.items():
+        STAGENAME_BY_KEYID[item_id] = pattern.sub("", keyname)
+    
     for region_name in ALL_REGIONS:
         region = ALL_REGIONS[region_name]
         STAGENAMES[region.stageId] = region.name
+        STAGENAMES_REVERSE[region.name] = region.stageId
         STAGEMAP[region.stageId] = LocationInfo(region.id, None, DoorType.unknown)
         LOCMAP[region.stageId] = []
         for chest in region.chests:
@@ -727,15 +860,34 @@ def create_location_memory_map():
             LOCMAP[region.stageId].append(loc)
         DOORMAP[region.stageId] = []
         for door in region.doors:
-            (item_id, _) = ALL_ITEMS_TABLE[door.key]
-            door = DoorInfo(door.key, item_id, door.number, region.stageId, door.type, door.flagId, door.player_mode)
-            if not item_id in DOORMAP_BY_ITEMID: DOORMAP_BY_ITEMID[item_id] = []
-            DOORMAP_BY_ITEMID[item_id].append(door)
+            door = DoorInfo(door.type, door.flagId, door.player_mode)
             DOORMAP[region.stageId].append(door)
 
 
+def activate_door(doorId, ctx):
+    stageId = doorId >> 8
+    index = doorId & 0xff
+    door = DOORMAP[stageId][index]
+    if door.opened: return
+    if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi): return
+    door.opened = True
+    ctx.reset_doors = True
+
+
+def use_key_from_door(doorId, ctx):
+    stageId = doorId >> 8
+    index = doorId & 0xff
+    door = DOORMAP[stageId][index]
+    index = (((stageId-10)//10)<<2) + (stageId%10)
+    if door.type == DoorType.door:
+        ctx.used_keys[index] += 1
+    if door.type == DoorType.moon_gate:
+        ctx.used_pearls[index] += 1
+    ctx.reset_keys = True
+
+
 async def handle_stage_select(ctx):
-    was_in_stage_select = False
+    tick_counter = 0
     while not ctx.exit_event.is_set():
         if ctx.dolphin_status == CONNECTION_CONNECTED_STATUS: #Gravi01  change to connection status
             try:
@@ -743,10 +895,21 @@ async def handle_stage_select(ctx):
                 menu_adr = dme.read_word(addresses.ZFSA_MENU_PTR)
                 save_adr = addresses.ZFSA_SAVES + dme.read_word(addresses.ZFSA_SELECTED_QUESTLOG)*addresses.ZFSA_SAVE_SIZE
                 
-                #skip intro
-                if game_state == 4:
-                    dme.write_byte(save_adr + addresses.ZFSA_SAVE_INTRO_SKIP_OFFSET, 3)
-                    dme.write_word(save_adr + addresses.ZFSA_SAVE_STAGES_OFFSET, 0x24444444)
+                if game_state == 6:
+                    await asyncio.sleep(0.1)
+                    game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
+                
+                #anti-savestate
+                if game_state >= 6:
+                    tick = dme.read_word(addresses.ZFSA_FREE_MEMORY_ADDR - 4)
+                    if tick != tick_counter:
+                        logger.info("SaveState detected! Returning to Main Menu!")
+                        tick_counter = 0
+                        #dme.write_word(addresses.ZFSA_GAME_STATE, 0)
+                        dme.write_word(addresses.ZFSA_FREE_MEMORY_ADDR - 4, tick_counter)
+                        continue
+                    tick_counter += 1
+                    dme.write_word(addresses.ZFSA_FREE_MEMORY_ADDR - 4, tick_counter)
                 
                 #stages beaten
                 if game_state >= 6:
@@ -784,15 +947,7 @@ async def handle_stage_select(ctx):
                         ctx.save_fairies = True
                 
                 #stage select
-                if game_state != 6 or menu_adr == 0:
-                    was_in_stage_select = False
-                else:
-                    mapstate = dme.read_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET)
-                    if not was_in_stage_select:
-                        dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 19)
-                    if mapstate == 21:
-                        dme.write_word(menu_adr + addresses.ZFSA_MENU_MAPSTATE_OFFSET, 15)
-                    was_in_stage_select = True
+                if game_state == 6 and menu_adr > 0:
                     #dme.write_word(menu_adr + addresses.ZFSA_MENU_MAX_WORLDID_OFFSET, 7 if ctx.jewels == 0b1111 else 6)
                     stage_select_flags = 0b0001_0001_0001_0001_0001_0001_0001_0001
                     for ticket in TICKETS:
@@ -804,7 +959,19 @@ async def handle_stage_select(ctx):
                             continue
                         stage_select_flags |= 1 << ticket.bit_position
                     dme.write_word(menu_adr + addresses.ZFSA_MENU_STAGE_SELECT_FLAGS_OFFSET, stage_select_flags)
-                    
+                
+                #keys
+                if game_state >= 6 and ctx.reset_keys:
+                    ctx.reset_keys = False
+                    for i in range(len(ctx.received_keys)):
+                        val = dme.write_byte(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_LEVEL_KEYS_OFFSET + i, max(0, ctx.received_keys[i] - ctx.used_keys[i]))
+                    for i in range(len(ctx.used_pearls)):
+                        val = dme.write_byte(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_LEVEL_PEARLS_OFFSET + i, max(0, ctx.received_pearls[i] - ctx.used_pearls[i]))
+                    for i in range(len(ctx.received_bigkeys)):
+                        val = dme.write_byte(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_LEVEL_BIG_KEYS_OFFSET + i, ctx.received_bigkeys[i])
+                    for i in range(len(ctx.received_letterbooks)):
+                        val = dme.write_byte(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_LEVEL_OTHER_KEY_OFFSET + i, ctx.received_letterbooks[i])
+                
             except Exception:
                 import traceback
                 logger.info(traceback.format_exc())
@@ -876,27 +1043,42 @@ async def handle_stage(ctx):
                                             ctx.locations_checked.add(jewel.location_id)
                                 
                                 #doors
-                                if ctx.reset_doors or prev_level != cur_level or prev_screen != cur_screen:
-                                    ctx.reset_doors = False
-                                    for door in DOORMAP[cur_level]:
-                                        if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi):
-                                            continue
-                                        if not door.opened: continue
-                                        if door.type == DoorType.door:
-                                            offset = door.flagId.roomy*10*8*8 + door.flagId.roomx*8*8 + door.flagId.layer*8 + 4 - 4*(door.flagId.index >> 5)
-                                            bit = door.flagId.index & 0b11111
-                                            val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_TILE_FLAGS_OFFSET + offset)
+                                i = -1
+                                for door in DOORMAP[cur_level]:
+                                    i += 1
+                                    if door.playerMode != PlayerMode.any and door.playerMode != (PlayerMode.single if not ctx.multi_player else PlayerMode.multi):
+                                        continue
+                                        
+                                    if door.type == DoorType.door:
+                                        offset = door.flagId.roomy*10*8*8 + door.flagId.roomx*8*8 + door.flagId.layer*8 + 4 - 4*(door.flagId.index >> 5)
+                                        bit = door.flagId.index & 0b11111
+                                        val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_TILE_FLAGS_OFFSET + offset)
+                                        if door.opened and (ctx.reset_doors or prev_level != cur_level or prev_screen != cur_screen):
                                             dme.write_word(stage_adr + addresses.ZFSA_STAGE_TILE_FLAGS_OFFSET + offset, val | (1 << bit))
-                                        elif door.type == DoorType.moon_gate:
-                                            offset = door.flagId.roomy*10*32*4 + door.flagId.roomx*32*4 + 4*(door.flagId.index >> 5)
-                                            bit = door.flagId.index & 0b11111
-                                            val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_ACTOR_FLAGS_OFFSET + offset)
+                                        elif not door.opened and (val & (1 << bit)) > 0:
+                                            door.opened = True
+                                            use_key_from_door((cur_level<<8) + i, ctx)
+                                            ctx.save_opened_doors = True
+                                    elif door.type == DoorType.moon_gate:
+                                        offset = door.flagId.roomy*10*32*4 + door.flagId.roomx*32*4 + 4*(door.flagId.index >> 5)
+                                        bit = door.flagId.index & 0b11111
+                                        val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_ACTOR_FLAGS_OFFSET + offset)
+                                        if door.opened and (ctx.reset_doors or prev_level != cur_level or prev_screen != cur_screen):
                                             dme.write_word(stage_adr + addresses.ZFSA_STAGE_ACTOR_FLAGS_OFFSET + offset, val | (1 << bit))
-                                        elif door.type == DoorType.local_variable:
-                                            offset = door.flagId.roomy*10*4 + door.flagId.roomx*4
-                                            bit = door.flagId.index & 0b11111
-                                            val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_VARIABLES_OFFSET + offset)
+                                        elif not door.opened and (val & (1 << bit)) > 0:
+                                            door.opened = True
+                                            use_key_from_door((cur_level<<8) + i, ctx)
+                                            ctx.save_opened_doors = True
+                                    elif door.type == DoorType.local_variable:
+                                        offset = door.flagId.roomy*10*4 + door.flagId.roomx*4
+                                        bit = door.flagId.index & 0b11111
+                                        val = dme.read_word(stage_adr + addresses.ZFSA_STAGE_VARIABLES_OFFSET + offset)
+                                        if door.opened and (ctx.reset_doors or prev_level != cur_level or prev_screen != cur_screen):
                                             dme.write_word(stage_adr + addresses.ZFSA_STAGE_VARIABLES_OFFSET + offset, val | (1 << bit))
+                                        elif not door.opened and (val & (1 << bit)) > 0:
+                                            door.opened = True
+                                            use_key_from_door((cur_level<<8) + i, ctx)
+                                            ctx.save_opened_doors = True
                             
                             prev_level = cur_level
                             prev_screen = cur_screen
@@ -910,9 +1092,9 @@ async def handle_stage(ctx):
                                 text_ptr = dme.read_word(text_ptr + 0x4)
                                 back_ptr = dme.read_word(text_ptr + 0xDC)
                                 front_ptr = dme.read_word(text_ptr + 0xE0)
-                                dme.write_word(back_ptr + 0x3C, addresses.ZFSA_FREE_MEMORY_ADDR)
-                                dme.write_word(front_ptr + 0x3C, addresses.ZFSA_FREE_MEMORY_ADDR)
-                                dme.write_bytes(addresses.ZFSA_FREE_MEMORY_ADDR, message.encode() + b'\0')
+                                dme.write_word(back_ptr + 0x3C, addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_TEXT_OFFSET)
+                                dme.write_word(front_ptr + 0x3C, addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_TEXT_OFFSET)
+                                dme.write_bytes(addresses.ZFSA_FREE_MEMORY_ADDR + addresses.ZFSA_TEXT_OFFSET, message.encode() + b'\0')
                                 #TODO: set box top or bottom depending on link screen height
                                 dme.write_bytes(message_box_adr + addresses.ZFSA_MESSAGE_BOX_STATE_OFFSET, b"\1\1")
                                 
@@ -933,8 +1115,6 @@ async def handle_link(ctx):
                 game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
                 link_arr_adr = dme.read_word(addresses.ZFSA_LINK_ARR_PTR)
                 if game_state == 7 and link_arr_adr > 0:
-                    # TODO: check how many links we actually play with
-                    # TODO: Take DeathLink out of this loop
                     has_link_follows = [False,False,False,False]
                     numLinks = 4
                     gems_per_player = ctx.gemtotal/numLinks
