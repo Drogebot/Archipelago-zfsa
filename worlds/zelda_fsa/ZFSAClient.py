@@ -133,6 +133,7 @@ class ZfsaContext(CommonContext):
     save_fairies = False
     received_tingle_traps = 0
     received_fire_traps = 0
+    received_ice_traps = 0
     received_traps = [0 for col in range(0x20)]
     reset_keys = False
     received_keys = [0 for col in range(0x20)]
@@ -446,8 +447,8 @@ async def save_opened_doors(ctx: ZfsaContext):
             }
         ],
     }])
-    logger.info(ctx.opened_doors)
-    logger.info(f"Saved used keys to Data Storage")
+    #logger.info(ctx.opened_doors)
+    #logger.info(f"Saved used keys to Data Storage")
 
 
 def refresh_all_items(ctx: ZfsaContext):
@@ -875,6 +876,7 @@ def activate_door(doorId, ctx):
 
 
 def use_key_from_door(doorId, ctx):
+    ctx.opened_doors.add(doorId)
     stageId = doorId >> 8
     index = doorId & 0xff
     door = DOORMAP[stageId][index]
@@ -898,6 +900,8 @@ async def handle_stage_select(ctx):
                 if game_state == 6:
                     await asyncio.sleep(0.1)
                     game_state = dme.read_word(addresses.ZFSA_GAME_STATE)
+                    menu_adr = dme.read_word(addresses.ZFSA_MENU_PTR)
+                    save_adr = addresses.ZFSA_SAVES + dme.read_word(addresses.ZFSA_SELECTED_QUESTLOG)*addresses.ZFSA_SAVE_SIZE
                 
                 #anti-savestate
                 if game_state >= 6:
@@ -905,7 +909,7 @@ async def handle_stage_select(ctx):
                     if tick != tick_counter:
                         logger.info("SaveState detected! Returning to Main Menu!")
                         tick_counter = 0
-                        #dme.write_word(addresses.ZFSA_GAME_STATE, 0)
+                        dme.write_word(addresses.ZFSA_GAME_STATE, 0)
                         dme.write_word(addresses.ZFSA_FREE_MEMORY_ADDR - 4, tick_counter)
                         continue
                     tick_counter += 1

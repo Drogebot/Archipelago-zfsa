@@ -14,7 +14,7 @@ from .options import ZfsaOptions
 from .regions import create_regions
 
 
-WORLD_VERSION = "0.1.0"
+WORLD_VERSION = "0.1.3"
 icon_paths["Four Swords Adventures"] = f"ap:{__name__}/assets/logo.png"
 
 
