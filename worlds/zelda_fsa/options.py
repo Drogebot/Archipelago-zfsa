@@ -14,7 +14,7 @@ class LevelAccess(Choice):
 
 class ShuffleStages(Toggle):
     """Turn off to keep the normal stage order.
-    Temple of Ice, Tower of Winds, The Dark Cloud and Palace of Winds remain in their original place."""
+    The Ice Temple, Tower of Winds, The Dark Cloud and Palace of Winds remain in their original place."""
     display_name = "Shuffle Stages"
     default = False
 
@@ -42,7 +42,7 @@ class DeathLink(Toggle):
 
 class Traps(Toggle):
     """When enabled, 10% of filler items will be traps."""
-    display_name = "Starting Max Health"
+    display_name = "Traps"
     default = True
 
 

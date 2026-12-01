@@ -133,6 +133,7 @@ class ZfsaContext(CommonContext):
     save_fairies = False
     received_tingle_traps = 0
     received_fire_traps = 0
+    received_ice_traps = 0
     received_traps = [0 for col in range(0x20)]
     reset_keys = False
     received_keys = [0 for col in range(0x20)]
